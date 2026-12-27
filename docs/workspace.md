@@ -46,3 +46,23 @@ BIDS validator separately for compliance. The inventory reads every file
 and records relative paths, lengths and SHA-256 digests. It may contain
 identifiers. Treat it as sensitive and capture on a quiescent filesystem.
 A manifest detects drift. Restore file contents from versioned storage.
+
+## Reading an explicitly retained version
+
+If an owner selected **Keep a full copy in managed storage**, use the original
+dataset ID with either the label or the integer snapshot ID.
+
+```python
+copies = server.snapshots(1)
+baseline = server.get_dataset(ds_id=1, version="baseline")
+# Use the ID of the intended capture if a label occurs more than once.
+selected = next(s for s in copies if s["preserved_id"] and s["label"] == "baseline")
+result = server.verify_snapshot(1, selected["id"])
+if not result["preserved_matches"]:
+    raise RuntimeError("Stored files have changed")
+verified = server.get_dataset(ds_id=1, version=selected["id"])
+```
+
+A missing copy or ambiguous selection raises ValueError. Manifest-only captures
+cannot be used to reconstruct earlier files. Verification rereads both trees,
+so budget for the cost and use stable storage.
