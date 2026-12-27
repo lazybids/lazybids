@@ -47,17 +47,36 @@ class Connection(BaseModel):
     def list_datasets(self) -> List[Dict]:
         return self.get("/api/datasets")
 
-    def get_dataset(self, ds_id: Optional[int] = None, ds_name: Optional[str] = None) -> Dataset:
-        if ds_id:
-            return Dataset.from_api(self, ds_id)
-        elif ds_name:
-            datasets = self.list_datasets()
-            ds_id = next((ds["id"] for ds in datasets if ds["name"] == ds_name), None)
-            if ds_id is None:
+    def get_dataset(
+        self,
+        ds_id: Optional[int] = None,
+        ds_name: Optional[str] = None,
+        *,
+        version: str | int | None = None,
+    ) -> Dataset:
+        """Read the live study or select a preserved copy by label or snapshot ID."""
+        if ds_id is None:
+            if not ds_name:
+                raise ValueError("Either ds_id or ds_name must be provided")
+            matches = [ds["id"] for ds in self.list_datasets() if ds["name"] == ds_name]
+            if not matches:
                 raise ValueError(f"Dataset with name {ds_name} not found")
-            return Dataset.from_api(self, ds_id)
-        else:
-            raise ValueError("Either ds_id or ds_name must be provided")
+            if len(matches) > 1:
+                raise ValueError("Ambiguous dataset name. Specify ds_id.")
+            ds_id = matches[0]
+        if version is not None:
+            key = "id" if isinstance(version, int) else "label"
+            copies = [
+                s["preserved_id"]
+                for s in self.snapshots(ds_id)
+                if s.get("preserved_id") and s[key] == version
+            ]
+            if not copies:
+                raise ValueError("No preserved files for this version")
+            if len(copies) > 1:
+                raise ValueError("Ambiguous label. Specify the integer snapshot ID.")
+            ds_id = copies[0]
+        return Dataset.from_api(self, ds_id)
 
     def get_subject(self, ds_id: int, sub_id: str) -> Subject:
         return Subject.from_api(self, ds_id, sub_id)

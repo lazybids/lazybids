@@ -2,9 +2,9 @@ from unittest.mock import Mock
 
 import pytest
 import requests
+from lazybids.provenance import manifest, validate
 
 from lazybids import connect, login
-from lazybids.provenance import manifest, validate
 
 
 def test_inventory(tmp_path):
@@ -94,3 +94,24 @@ def test_device_denial(monkeypatch):
             },
             "cli",
         )
+
+
+def test_versions_never_fall_back_to_live_data(monkeypatch):
+    from lazybids import Dataset
+
+    client = connect("https://data.example")
+    rows = [dict(id=1, label="demo", preserved_id=None)]
+    monkeypatch.setattr(connect, "snapshots", lambda self, ds_id: rows)
+    load = Mock()
+    monkeypatch.setattr(Dataset, "from_api", load)
+    with pytest.raises(ValueError, match="No preserved"):
+        client.get_dataset(ds_id=3, version="demo")
+    load.assert_not_called()
+    rows.append(dict(id=2, label="demo", preserved_id=5))
+    client.get_dataset(ds_id=3, version="demo")
+    load.assert_called_with(client, 5)
+    rows.append(dict(id=3, label="demo", preserved_id=6))
+    with pytest.raises(ValueError, match="Ambiguous"):
+        client.get_dataset(ds_id=3, version="demo")
+    client.get_dataset(ds_id=3, version=3)
+    load.assert_called_with(client, 6)
