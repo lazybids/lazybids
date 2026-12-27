@@ -1,32 +1,39 @@
-[tool.poetry]
+[project]
 name = "lazybids"
-version = "0.2.1"
+version = "0.2.2.dev0"
 description = "lazybids is a python package that helps interact with existing bids datasets and convert existing dicom or nifti datasets to BIDS."
-authors = ["Roelant <roelanteijgelaar@hotmail.com>"]
+authors = [{name = "Roelant", email = "roelanteijgelaar@hotmail.com"}]
 readme = "README.md"
-
-[tool.poetry.dependencies]
-python = "<3.13,>=3.8"
-pandas = "^2.0.0"
-tqdm = "^4.66.1"
-rich = "^13.7.0"
-pydantic = "^2.5.2"
-pydicom = "^2.4.3"
-h5py = "^3.10.0"
-simpleitk = "^2.3.1"
-pyyaml = "^6.0.1"
-numpy = [    
-    {version = "*", python = "^3.10"},
-    {version = "<2.0.0", python = "<=3.9"},
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "pydantic>=2.14.4,<3",
+    "pandas>=3.1.2,<4",
+    "numpy>=2.5.5,<3",
+    "requests>=2.34.2,<3",
+    "simpleitk>=2.6.0,<3",
+    "pyyaml>=6.0.5,<7",
+    "tqdm>=4.70.2,<5",
+    "rich>=15.0.0,<16",
+    "pydicom>=3.0.2,<4",
+    "h5py>=3.16.0,<4",
 ]
 
 [tool.poetry.group.dev.dependencies]
-ipython = "^8.10.0"
-ipykernel = "^6.27.1"
+pytest = "^9.2.0"
+pytest-cov = "^7.1.0"
+hypothesis = "^6.179.0"
 mkdocs = "^1.6.1"
-mkdocs-material = "^9.5.42"
-mkdocstrings = {version = "<=0.26.1", extras = ["python"]}
+mkdocs-material = "^9.8.3"
+ipython = "^9.19.1"
+ipykernel = "^7.4.0"
+
+[tool.poetry.group.dev.dependencies.mkdocstrings]
+version = "^1.0.8"
+extras = ["python"]
 
 [build-system]
-requires = ["poetry-core"]
+requires = ["poetry-core>=2.5,<3"]
 build-backend = "poetry.core.masonry.api"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

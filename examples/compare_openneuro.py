@@ -1,6 +1,5 @@
 import os
 import tempfile
-import shutil
 from pathlib import Path
 import openneuro
 from lazybids import Dataset
@@ -99,10 +98,6 @@ def main():
         print(f"Test failed: {str(e)}")
     except Exception as e:
         print(f"An error occurred: {str(e)}")
-    finally:
-        if 'temp_dir' in locals():
-            print("Cleaning up temporary directory...")
-            shutil.rmtree(temp_dir)
 
 if __name__ == "__main__":
     main()

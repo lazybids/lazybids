@@ -218,3 +218,24 @@ print([type(scan.numpy), f'shape: {scan.numpy.shape}'])
 # [<class 'numpy.ndarray'>, 'shape: (424, 640, 3)']
 
 ```
+
+## Development and testing
+
+This branch targets Python 3.12–3.14 and Poetry 2.5. Run from the repository root.
+
+```bash
+poetry install
+poetry run python -m pytest --cov=lazybids
+poetry run python examples/synthetic.py
+```
+
+The generator creates two new directories and refuses to overwrite an existing one.
+Load either with `lazybids.Dataset.from_folder("single")` or
+`lazybids.Dataset.from_folder("longitudinal")`. Both have two synthetic subjects.
+The second adds two visits, participant variables, 4D task images and event tables.
+The test suite also creates a small DICOM series. Hypothesis generates filenames and TSV values.
+Replay a run with `--hypothesis-seed=42`. No network or patient data is required.
+
+The separate `examples/compare_openneuro.py` needs openneuro-py, network access and a
+running UI with the matching study. It retains its download in ~/.lazybids-test-data.
+See the [revival plan](REVIVAL.md) for limitations and release order.

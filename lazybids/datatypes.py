@@ -4,13 +4,14 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .connection import Connection
 
-from pkg_resources import resource_filename
+from importlib.resources import files as package_files
 from typing import Union, List, Dict, Optional, Any
 from pydantic import AnyHttpUrl
 from pathlib import Path
 import json
 import os
 import glob
+import re
 import yaml
 import pandas as pd
 import SimpleITK as sitk
@@ -19,7 +20,7 @@ import shutil
 from urllib.parse import urljoin
 import tempfile
 from io import StringIO
-from pydantic import BaseModel, computed_field, Field, Extra, ConfigDict
+from pydantic import BaseModel, computed_field, Field, ConfigDict
 from .utils import get_vars_from_path, dict_camel_to_snake, get_basename_extension
 from tqdm import tqdm
 
@@ -38,12 +39,12 @@ def load_yaml_config(file_path: str):
 
 
 config_paths = [
-    resource_filename("lazybids", "./resources/schema/objects/modalities.yaml"),
-    resource_filename("lazybids", "./resources/schema/objects/suffixes.yaml"),
-    resource_filename("lazybids", "./resources/schema/objects/metadata.yaml"),
-    resource_filename("lazybids", "./resources/schema/objects/extensions.yaml"),
-    resource_filename("lazybids", "./resources/schema/objects/datatypes.yaml"),
-    resource_filename("lazybids", "./resources/schema/objects/columns.yaml"),
+    package_files("lazybids").joinpath("./resources/schema/objects/modalities.yaml"),
+    package_files("lazybids").joinpath("./resources/schema/objects/suffixes.yaml"),
+    package_files("lazybids").joinpath("./resources/schema/objects/metadata.yaml"),
+    package_files("lazybids").joinpath("./resources/schema/objects/extensions.yaml"),
+    package_files("lazybids").joinpath("./resources/schema/objects/datatypes.yaml"),
+    package_files("lazybids").joinpath("./resources/schema/objects/columns.yaml"),
 ]
 
 modalities, suffix, metadata, extensions, datatypes, columns = [
@@ -51,7 +52,7 @@ modalities, suffix, metadata, extensions, datatypes, columns = [
 ]
 itk_supported_datatypes = json.load(
     open(
-        resource_filename("lazybids", "./resources/itk_supported_extensions.json"), "r"
+        package_files("lazybids").joinpath("./resources/itk_supported_extensions.json"), "r"
     )
 )
 
@@ -59,7 +60,7 @@ itk_supported_datatypes = json.load(
 # Function to read image metadata
 def read_image_meta_data(fname: Union[Path, str]) -> dict:
     if not os.path.exists(fname):
-        raise Exception(f"File not found: {fname}")
+        raise FileNotFoundError(f"File not found: {fname}")
 
     reader = (
         sitk.ImageFileReader() if os.path.isfile(fname) else sitk.ImageSeriesReader()
@@ -130,7 +131,7 @@ def load_scans(self):
                     logger.warning(f"Scan file is not supported: {file}")
 
 
-class Scan(BaseModel, extra=Extra.allow):
+class Scan(BaseModel, extra="allow"):
     """
     Represents a single scan in a BIDS dataset.
 
@@ -156,11 +157,7 @@ class Scan(BaseModel, extra=Extra.allow):
         load: Load the image data into memory.
         unload: Unload the image data from memory.
     """
-    model_config = ConfigDict(
-        arbitrary_types_allowed=True,
-        json_encoders={pd.DataFrame: lambda df: df.to_csv(sep="\t", index=False),
-                       pd.core.frame.DataFrame: lambda df: df.to_csv(sep="\t", index=False)},
-    )
+    model_config = ConfigDict(arbitrary_types_allowed=True)
     name: str = ""
     files: List[Union[Path, AnyHttpUrl]] = Field(default_factory=list)
     metadata_files: List[Union[Path, AnyHttpUrl]] = Field(default_factory=list)
@@ -169,14 +166,14 @@ class Scan(BaseModel, extra=Extra.allow):
     table: Optional[Any|None] = Field(
         
         description="A pandas DataFrame",
-        example={"column1": [1, 2, 3], "column2": ["a", "b", "c"]},
+        examples=[{"column1": [1, 2, 3], "column2": ["a", "b", "c"]}],
         default_factory=pd.DataFrame,
     )
     _loaded: bool = False
     _cached_image: Optional[sitk.Image] = None
     participant_id: Optional[str] = None
     session_id: Optional[str] = None
-    connection: Optional["Connection"] = None
+    connection: Optional["Connection"] = Field(default=None, exclude=True, repr=False)
 
     @computed_field(repr=False)
     @property    
@@ -217,7 +214,8 @@ class Scan(BaseModel, extra=Extra.allow):
             self.name = get_basename_extension(file)[0]
         for k, v in json.load(open(file, "r")).items():
             if k in self.fields.keys():
-                assert self.fields[k] == v, f"Field {k} is not the same in both files"
+                if self.fields[k] != v:
+                    raise ValueError(f"Field {k} is not the same in both files")
             else:
                 self.fields[k] = v
         self.metadata_files.append(file)
@@ -236,7 +234,7 @@ class Scan(BaseModel, extra=Extra.allow):
             new_file = os.path.join(folder, os.path.split(file)[1])
             shutil.copy(file, new_file)
             logger.info("copying {file} to {new_file}")
-        if self.table is not None:
+        if self.table is not None and not self.table.empty:
             self.table.to_csv(
                 os.path.join(folder, self.name + ".tsv"), sep="\t", index=False
             )
@@ -262,17 +260,10 @@ class Scan(BaseModel, extra=Extra.allow):
                     self._cached_image = read_image(self.files)
                 else:
                     with tempfile.TemporaryDirectory() as temp_dir:
-                        self.download(Path(temp_dir))
-                        self._cached_image = read_image(
-                            [
-                                (
-                                    Path(temp_dir) / Path(f.filename).name
-                                    if not isinstance(f, Path)
-                                    else f
-                                )
-                                for f in self.files
-                            ]
-                        )
+                        # Keep the original URLs valid after the temporary directory closes.
+                        local = self.model_copy()
+                        local.download(Path(temp_dir))
+                        self._cached_image = read_image(local.files)
                 self._loaded = True
             except Exception as e:
                 raise Exception(f"Error loading image: {str(e)}")
@@ -320,8 +311,10 @@ class Scan(BaseModel, extra=Extra.allow):
                     f"/api/dataset/{ds_id}/subjects/{sub_id}/scans/{scan_id}"
                 )
             base_url = f"/api/dataset/{ds_id}/subject/{sub_id}/scan/{scan_id}/files/"
-        if "_table_tsv" in scan_data.keys() and not (scan_data["_table_tsv"] is None):
-            scan_data["table"] = pd.read_csv(StringIO(scan_data["_table_tsv"]), sep="\t")
+        scan_data = scan_data.copy()
+        table = scan_data.pop("_table_tsv", None)
+        if table:
+            scan_data["table"] = pd.read_csv(StringIO(table), sep="\t")
         scan = cls(**scan_data)
         scan.connection = connection
         scan.files = [
@@ -336,30 +329,20 @@ class Scan(BaseModel, extra=Extra.allow):
         return scan
 
     def download(self, destination: Path):
-        new_files = []
-        new_metadata_files = []
-        for file_list in [self.files, self.metadata_files]:
-            for file in file_list:
-                if not isinstance(
-                    file, Path
-                ):  # Check if the file is a URL, isinstance(f, AnyHttpUrl) errors..
-                    response = self.connection.session.get(file)
-                    response.raise_for_status()
-                    filename = Path(file.path).name
-                    with open(destination / filename, "wb") as f:
-                        f.write(response.content)
-                    if file in self.files:
-                        new_files.append(destination / filename)
-                    if file in self.metadata_files:
-                        new_metadata_files.append(destination / filename)
-                else:
-                    if file in self.files:
-                        new_files.append(file)
-                    if file in self.metadata_files:
-                        new_metadata_files.append(file)
+        def fetch(file):
+            if isinstance(file, Path):
+                return file
+            target = destination / Path(file.path).name
+            with self.connection.session.get(str(file), timeout=60, stream=True) as response:
+                response.raise_for_status()
+                with target.open("wb") as output:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        output.write(chunk)
+            return target
 
-        self.files = new_files
-        self.metadata_files = new_metadata_files
+        files = [fetch(file) for file in self.files]
+        metadata = [fetch(file) for file in self.metadata_files]
+        self.files, self.metadata_files = files, metadata
 
 
 class Session(BaseModel):
@@ -393,7 +376,7 @@ class Session(BaseModel):
     path_vars_keys: Optional[List[str]] = Field(default_factory=list)
     session_id: Optional[str] = None
     participant_id: Optional[str] = None
-    connection: Optional["Connection"] = None
+    connection: Optional["Connection"] = Field(default=None, exclude=True, repr=False)
 
     def from_dict(exp_dict=None, dataset_folder="") -> "Session":
         if os.path.isdir(
@@ -418,7 +401,7 @@ class Session(BaseModel):
     @classmethod
     def from_folder(cls, exp_dir: str = "") -> "Session":
         assert os.path.isdir(exp_dir), "Folder does not exist"
-        pt_dict = {"participant_id": os.path.split(exp_dir)[1], "folder": exp_dir}
+        pt_dict = {"participant_id": Path(exp_dir).parent.name, "folder": exp_dir}
         path_vars_dict = get_vars_from_path(exp_dir)
 
         for path_key, path_value in path_vars_dict.items():
@@ -438,7 +421,8 @@ class Session(BaseModel):
 
     def load_scans_in_memory(self):
         for scan in self.scans.values():
-            scan.load()
+            if scan.files:
+                scan.load()
 
     @computed_field
     @property
@@ -513,17 +497,17 @@ class Subject(BaseModel):
     fields: Optional[Union[Dict[Any, Any], None]] = None
     path_vars_keys: Optional[List[str]] = Field(default_factory=list)
     load_scans = load_scans
-    connection: Optional["Connection"] = None
+    connection: Optional["Connection"] = Field(default=None, exclude=True, repr=False)
 
-    def from_dict(pt_dict=None, dataset_folder="") -> "Subject":
-        if os.path.isdir(os.path.join(dataset_folder, "./", pt_dict["participant_id"])):
-            pt_dict["folder"] = os.path.join(
-                dataset_folder, "./", pt_dict["participant_id"]
-            )
-        subject = Subject(**pt_dict)
-        if pt_dict["folder"]:
+    @classmethod
+    def from_dict(cls, pt_dict, dataset_folder="") -> "Subject":
+        participant = pt_dict["participant_id"]
+        folder = Path(dataset_folder) / participant
+        fields = {k: v for k, v in pt_dict.items() if k != "participant_id"}
+        subject = cls(participant_id=participant, folder=folder, fields=fields)
+        if folder.is_dir():
             subject.load_sessions()
-        subject.load_scans()
+            subject.load_scans()
         return subject
 
     @classmethod
@@ -562,7 +546,8 @@ class Subject(BaseModel):
 
     def load_scans_in_memory(self):
         for scan in self.scans.values():
-            scan.load()
+            if scan.files:
+                scan.load()
         for ses in self.sessions.values():
             ses.load_scans_in_memory()
 
@@ -656,14 +641,13 @@ class Dataset(BaseModel):
     subjects: Dict[str, Subject] = Field(default_factory=dict, repr=False)
     subject_variables_metadata: Union[List[Dict[Any, Any]], None] = None
 
-    connection: Optional["Connection"] = None
+    connection: Optional["Connection"] = Field(default=None, exclude=True, repr=False)
 
     @classmethod
     def from_folder(cls, folder_path, load_scans_in_memory=False) -> "Dataset":
         dataset_json = os.path.join(folder_path, "./dataset_description.json")
-        assert os.path.isfile(
-            dataset_json
-        ), f"No dataset_description file found at expected location, this is required!: {os.path.join(folder_path, './dataset_description.json')}"
+        if not os.path.isfile(dataset_json):
+            raise FileNotFoundError(dataset_json)
         return cls.from_json(dataset_json, load_scans_in_memory)
 
     @classmethod
@@ -673,7 +657,7 @@ class Dataset(BaseModel):
         ds["folder"] = os.path.split(json_path)[0]
         ds["json_file"] = json_path
         dataset = cls(**ds)
-        if os.path.isfile(os.path.join(dataset.folder, "/participants.json")):
+        if os.path.isfile(os.path.join(dataset.folder, "participants.json")):
             dataset.participants_json = os.path.join(
                 dataset.folder, "./participants.json"
             )
@@ -718,6 +702,8 @@ class Dataset(BaseModel):
             for pt_dir in tqdm(
                 subject_folders, desc="Loading subjects", unit="subject"
             ):
+                if not os.path.isdir(pt_dir):
+                    continue
                 subject = Subject.from_folder(pt_dir=pt_dir)
                 self.subjects[subject.participant_id] = subject
         else:
@@ -726,13 +712,16 @@ class Dataset(BaseModel):
             )
             df = pd.read_csv(os.path.join(self.folder, "./participants.tsv"), sep="\t")
             participant_id_available = "participant_id" in df.columns.tolist()
-            assert (
-                participant_id_available
-            ), f"participant_id missing in {os.path.join(self.folder, './participants.tsv')}"
+            if not participant_id_available:
+                raise ValueError("participant_id missing in participants.tsv")
             for i, pt in tqdm(
                 df.iterrows(), total=len(df), desc="Loading subjects", unit="subject"
             ):
                 participant_id = pt["participant_id"]
+                if not isinstance(participant_id, str) or not re.fullmatch(r"sub-[A-Za-z0-9]+", participant_id):
+                    raise ValueError(f"Invalid participant_id: {participant_id}")
+                if participant_id in self.subjects:
+                    raise ValueError(f"Duplicate participant_id: {participant_id}")
                 if not (
                     os.path.isdir(os.path.join(self.folder, f"./{participant_id}"))
                 ):

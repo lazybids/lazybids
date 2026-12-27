@@ -1,2 +1,12 @@
 
 lazybids/__pycache__/
+
+__pycache__/
+.coverage*
+.pytest_cache/
+.hypothesis/
+.venv/
+dist/
+site/
+/single/
+/longitudinal/
