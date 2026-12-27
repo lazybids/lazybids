@@ -239,3 +239,5 @@ Replay a run with `--hypothesis-seed=42`. No network or patient data is required
 The separate `examples/compare_openneuro.py` needs openneuro-py, network access and a
 running UI with the matching study. It retains its download in ~/.lazybids-test-data.
 See the [revival plan](REVIVAL.md) for limitations and release order.
+
+[Workspace preview, client login and 24-second trailer](docs/workspace.md)
