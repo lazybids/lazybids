@@ -218,3 +218,19 @@ def test_dicom_series(tmp_path):
     scan = Scan().from_file(tmp_path)
     assert scan.numpy.shape == (3, 6, 8)
     np.testing.assert_array_equal(scan.numpy[:, 0, 0], np.arange(3))
+
+
+def test_catalogue_defers_payload_and_keeps_paths(study):
+    folder = study / "sub-01/ses-A"
+    (folder / "emg").mkdir()
+    edf = folder / "emg/sub-01_ses-A_task-demo_emg.edf"
+    edf.write_bytes(b"synthetic placeholder")
+    physio = folder / "func/sub-01_ses-A_task-demo_physio.tsv.gz"
+    physio.write_bytes(b"never decompress while indexing")
+    ds = Dataset.from_folder(study, table_limit=1, load_scans_in_memory=True)
+    scans = ds.subjects["sub-01"].sessions["ses-A"].scans
+    assert scans[edf.stem].files == [edf]
+    assert physio in map(Path, scans["sub-01_ses-A_task-demo_physio"].metadata_files)
+    assert scans["sub-01_ses-A_task-demo_events"].table.empty
+    normal = Dataset.from_folder(study).subjects["sub-01"].sessions["ses-A"]
+    assert not normal.scans["sub-01_ses-A_task-demo_events"].table.empty
