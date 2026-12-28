@@ -8,6 +8,8 @@ from importlib.resources import files as package_files
 from typing import Union, List, Dict, Optional, Any
 from pydantic import AnyHttpUrl
 from pathlib import Path
+from contextvars import ContextVar
+
 import json
 import os
 import glob
@@ -102,8 +104,12 @@ def read_image(files: List[Union[Path, AnyHttpUrl]]) -> sitk.Image:
     return reader.Execute()
 
 
+# A web catalogue can defer large tables without changing other Python readers.
+_table_limit = ContextVar("table_limit", default=None)
+
+
 def load_scans(self):
-    for modality in datatypes.keys():
+    for modality in dict.fromkeys([*datatypes, "emg"]):
         if os.path.isdir(os.path.join(self.folder, "./", modality)):
             logger.debug(
                 f'loading modality folder: {os.path.join(self.folder, "./", modality)}'
@@ -115,11 +121,18 @@ def load_scans(self):
                         self.scans[basename] = Scan().from_json(file)
                     else:
                         self.scans[basename].from_json(file)
-                elif ext == ".tsv":
-                    if not (basename in self.scans.keys()):
-                        self.scans[basename] = Scan().from_tsv(file)
+                elif ext.lower() in (".tsv", ".edf"):
+                    scan = self.scans.setdefault(basename, Scan(name=basename))
+                    limit = _table_limit.get()
+                    deferred = limit is not None and (
+                        file.endswith(".gz") or os.path.getsize(file) > limit
+                    )
+                    if ext.lower() == ".edf":
+                        scan.files = [Path(file)]
+                    elif deferred or basename.endswith(("_physio", "_stim")):
+                        scan.metadata_files.append(file)
                     else:
-                        self.scans[basename].from_tsv(file)
+                        scan.from_tsv(file)
                 elif ext.lower() in itk_supported_datatypes:
                     if not (basename in self.scans.keys()):
                         self.scans[basename] = Scan().from_file(file)
@@ -421,7 +434,7 @@ class Session(BaseModel):
 
     def load_scans_in_memory(self):
         for scan in self.scans.values():
-            if scan.files:
+            if scan.files and not str(scan.files[0]).lower().endswith(".edf"):
                 scan.load()
 
     @computed_field
@@ -546,7 +559,7 @@ class Subject(BaseModel):
 
     def load_scans_in_memory(self):
         for scan in self.scans.values():
-            if scan.files:
+            if scan.files and not str(scan.files[0]).lower().endswith(".edf"):
                 scan.load()
         for ses in self.sessions.values():
             ses.load_scans_in_memory()
@@ -644,11 +657,15 @@ class Dataset(BaseModel):
     connection: Optional["Connection"] = Field(default=None, exclude=True, repr=False)
 
     @classmethod
-    def from_folder(cls, folder_path, load_scans_in_memory=False) -> "Dataset":
+    def from_folder(cls, folder_path, load_scans_in_memory=False, *, table_limit=None) -> "Dataset":
         dataset_json = os.path.join(folder_path, "./dataset_description.json")
         if not os.path.isfile(dataset_json):
             raise FileNotFoundError(dataset_json)
-        return cls.from_json(dataset_json, load_scans_in_memory)
+        token = _table_limit.set(table_limit)
+        try:
+            return cls.from_json(dataset_json, load_scans_in_memory)
+        finally:
+            _table_limit.reset(token)
 
     @classmethod
     def from_json(cls, json_path, load_scans_in_memory=False) -> "Dataset":

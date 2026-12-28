@@ -241,3 +241,9 @@ running UI with the matching study. It retains its download in ~/.lazybids-test-
 See the [revival plan](REVIVAL.md) for limitations and release order.
 
 [Workspace preview, client login and 24-second trailer](docs/workspace.md)
+
+### Multimodal viewer example
+
+Run `python examples/multimodal.py` from the repository root in an environment with NumPy and SimpleITK. It creates a new synthetic `pulse` directory and refuses to overwrite an existing one. The example combines a geometric T1w phantom, a discrete segmentation, 30 BOLD frames, events, cardiac and respiratory traces and continuous EEG and EMG files. LazyBIDSStartTime is an optional application-specific EDF alignment hint.
+
+Use `Dataset.from_folder("pulse", table_limit=65536)` for a metadata-first catalogue. Compressed or oversized scan tables remain accessible as paths. Physiology and stimulus tables stay on disk. EDF is indexed as a file and is excluded from eager SimpleITK image loading. For the interactive overview see the [UI guide](https://github.com/lazybids/lazybids-ui/blob/feature/revival-tests/docs/overview.md).
